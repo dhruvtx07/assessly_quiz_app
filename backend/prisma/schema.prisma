@@ -1,0 +1,583 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  TEACHER
+}
+
+enum TimerType {
+  NONE
+  PER_QUIZ
+  PER_QUESTION
+}
+
+enum QuestionType {
+  MCQ
+  TRUE_FALSE
+  FILL_BLANK
+  MULTI_SELECT
+  SHORT_ANSWER
+  NUMERIC
+}
+
+enum QuizMode {
+  NORMAL
+  LIVE
+  BOTH
+}
+
+enum AnswerReveal {
+  DURING_ATTEMPT
+  AFTER_SUBMIT
+  NEVER
+}
+
+enum SessionStatus {
+  WAITING
+  IN_PROGRESS
+  FINISHED
+}
+
+enum AuthProvider {
+  EMAIL
+  GOOGLE
+}
+
+enum UserStatus {
+  ACTIVE
+  PENDING
+  DISABLED
+}
+
+enum EmailTokenType {
+  VERIFY
+  RESET
+}
+
+enum PlanBillingInterval {
+  NONE
+  MONTH
+  YEAR
+  LIFETIME
+}
+
+enum PlanStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PlanLimitPeriod {
+  DAILY
+  MONTHLY
+  LIFETIME
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  SUPERSEDED
+}
+
+enum SubscriptionSource {
+  SIGNUP
+  PAYMENT
+  MIGRATION
+  ADMIN
+}
+
+enum UsageLogStatus {
+  CONSUMED
+  REVERSED
+  REVERSAL
+  FAILED
+}
+
+enum PaymentOrderStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+model User {
+  id            String          @id @default(uuid())
+  email         String          @unique
+  password      String
+  name          String
+  role          Role
+  avatarUrl     String?
+  emailVerified Boolean         @default(false)
+  authProvider  AuthProvider    @default(EMAIL)
+  status        UserStatus      @default(PENDING)
+  lastLoginAt   DateTime?
+  quizzes       Quiz[]
+  attempts      Attempt[]
+  liveSessions  LiveSession[]
+  emailTokens   EmailToken[]
+  refreshTokens RefreshToken[]
+  oauthAccounts OAuthAccount[]
+  subscriptions UserSubscription[]
+  usageCounters UsageCounter[]
+  usageWindows  UsageWindow[]
+  paymentOrders PaymentOrder[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+}
+
+// ── Plans / subscriptions / usage / payments / throttle ─────────────────────
+
+model Plan {
+  id             String             @id @default(uuid())
+  code           String             @unique
+  name           String
+  description    String?
+  price          Float              @default(0)
+  currency       String             @default("INR")
+  billingInterval PlanBillingInterval @default(NONE)
+  status         PlanStatus         @default(ACTIVE)
+  // The default plan is resolved by this flag, never by a hardcoded plan id.
+  isDefault      Boolean            @default(false)
+  sortOrder      Int                @default(0)
+  limits           PlanLimit[]
+  subscriptions    UserSubscription[]
+  throttleSettings PlanThrottleSetting[]
+  paymentOrders    PaymentOrder[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([status, sortOrder])
+}
+
+model PlanLimit {
+  id         String         @id @default(uuid())
+  planId     String
+  plan       Plan           @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature    String
+  period     PlanLimitPeriod
+  // null = unlimited; 0 = no usage allowed.
+  limitValue Int?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([planId, feature, period])
+  @@index([feature, period])
+}
+
+model UserSubscription {
+  id                String             @id @default(uuid())
+  userId            String?
+  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  planId            String
+  plan              Plan               @relation(fields: [planId], references: [id])
+  planCode          String
+  status            SubscriptionStatus @default(ACTIVE)
+  startsAt          DateTime
+  endsAt            DateTime?
+  cancelAtPeriodEnd Boolean            @default(false)
+  // Paid-plan entitlement snapshot (NULL for Free → current plan limits).
+  entitlements      Json?
+  source            SubscriptionSource @default(SIGNUP)
+  paymentOrderId    String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([userId, status, startsAt, endsAt])
+  @@index([planId])
+}
+
+model UsageCounter {
+  id          String         @id @default(uuid())
+  userId      String
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature     String
+  period      PlanLimitPeriod
+  periodStart String
+  used        Int            @default(0)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([userId, feature, period, periodStart])
+  @@index([userId, feature, period])
+}
+
+model UsageLog {
+  id             String         @id @default(uuid())
+  // No FK on purpose (mirrors error_logs): audit history survives account deletion.
+  userId         String
+  subscriptionId String?
+  feature        String
+  quantity       Int
+  // Unique (userId, requestKey) is the idempotency guard.
+  requestKey     String         @unique
+  status         UsageLogStatus @default(CONSUMED)
+  reversalOfId   String?
+  dailyPeriodStart    String?
+  monthlyPeriodStart  String?
+  lifetimePeriodStart String?
+  metadata       Json?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([userId, feature, createdAt])
+  @@index([reversalOfId])
+}
+
+model UsageWindow {
+  id          String         @id @default(uuid())
+  userId      String
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature     String
+  period      PlanLimitPeriod
+  // Anchored mode keeps sub-day precision (e.g. 2026-11-19T14:07:00.000Z).
+  periodStart String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([userId, feature, period])
+  @@index([userId, feature])
+}
+
+model PaymentOrder {
+  id                String             @id @default(uuid())
+  userId            String?
+  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  planId            String
+  plan              Plan               @relation(fields: [planId], references: [id])
+  planCode          String
+  amount            Float
+  currency          String             @default("INR")
+  status            PaymentOrderStatus @default(PENDING)
+  provider          String             @default("manual")
+  providerOrderId   String?            @unique
+  providerPaymentId String?
+  checkoutKey       String?            @unique
+  metadata          Json?
+  paidAt            DateTime?
+  events            PaymentEvent[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([userId, status])
+}
+
+model PaymentEvent {
+  id              String   @id @default(uuid())
+  paymentOrderId  String
+  paymentOrder    PaymentOrder @relation(fields: [paymentOrderId], references: [id])
+  // Unique provider event id = webhook replay safety.
+  providerEventId String   @unique
+  eventType       String
+  payload         Json?
+  processedAt     DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([paymentOrderId])
+}
+
+model PlanThrottleSetting {
+  id              String  @id @default(uuid())
+  planId          String
+  plan            Plan    @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature         String
+  enabled         Boolean @default(true)
+  maxAttempts     Int
+  windowSeconds   Int
+  baseDelaySeconds Int    @default(0)
+  multiplier      Float   @default(1)
+  maxDelaySeconds Int     @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([planId, feature])
+}
+
+model ThrottleState {
+  id              String   @id @default(uuid())
+  feature         String
+  subject         String
+  attempts        Int      @default(0)
+  windowStartedAt DateTime
+  lastAttemptAt   DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([feature, subject])
+}
+
+model OAuthAccount {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider       String
+  providerUserId String
+  createdAt      DateTime @default(now())
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+}
+
+model ErrorLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  status    Int      @default(500)
+  // MySQL maps a plain String to VARCHAR(191); stack traces and messages are
+  // much longer, so those columns are explicitly TEXT.
+  code      String   @db.VarChar(64)
+  message   String   @db.Text
+  details   Json?
+  stack     String?  @db.Text
+  method    String?  @db.VarChar(16)
+  path      String?  @db.Text
+  requestId String?  @db.VarChar(64)
+  userAgent String?  @db.Text
+  ipAddress String?  @db.VarChar(64)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+// Persisted audit trail for every outbound AI provider request. Secrets are
+// never stored; request/response payloads are retained for troubleshooting.
+model AiRequestLog {
+  id            String   @id @default(uuid())
+  userId        String?
+  requestId     String?  @db.VarChar(64)
+  operation     String   @db.VarChar(64)
+  provider      String   @db.VarChar(32)
+  model         String?  @db.VarChar(128)
+  method        String   @db.VarChar(16)
+  url           String   @db.Text
+  params        Json?
+  requestBody   Json?
+  responseBody  Json?
+  responseHeaders Json?
+  statusCode    Int?
+  success       Boolean  @default(false)
+  retryCount    Int      @default(0)
+  errorCode     String?  @db.VarChar(64)
+  errorMessage  String?  @db.Text
+  durationMs    Int
+  startedAt     DateTime
+  completedAt   DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([requestId])
+  @@index([operation, createdAt])
+  @@index([provider, statusCode, createdAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?  @db.Text
+  ip        String?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model EmailToken {
+  id         String         @id @default(uuid())
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       EmailTokenType
+  tokenHash String
+  expiresAt DateTime
+  usedAt     DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@unique([tokenHash])
+  @@index([userId, type])
+}
+
+model Quiz {
+  id               String        @id @default(uuid())
+  title            String        @db.VarChar(200)
+  description      String?       @db.Text
+  category         String?       @db.VarChar(120)
+  timerType        TimerType     @default(NONE)
+  timerSeconds     Int?
+  isPublished      Boolean       @default(false)
+  // Set on the first publish and retained after unpublishing so structural
+  // editing cannot be reopened by toggling publication state.
+  publishedAt      DateTime?
+  quizMode         QuizMode      @default(BOTH)
+  revealAnswers    AnswerReveal  @default(AFTER_SUBMIT)
+  maxAttempts      Int?
+  scheduledAt      DateTime?
+  closesAt         DateTime?
+  resultsReleaseAt DateTime?
+  negativeMarking  Boolean       @default(false)
+  antiCheat        Boolean       @default(false)
+  teacher          User          @relation(fields: [teacherId], references: [id])
+  teacherId        String
+  questions        Question[]
+  attempts         Attempt[]
+  liveSessions     LiveSession[]
+  invites          QuizInvite[]
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([teacherId])
+  @@index([isPublished, createdAt])
+}
+
+model Question {
+  id             String       @id @default(uuid())
+  quiz           Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  quizId         String
+  type           QuestionType
+  section        String?
+  text           String       @db.Text
+  imageUrl       String?
+  options        Json?
+  correctAnswer  String?      @db.Text
+  order          Int
+  points         Int          @default(1)
+  negativePoints Float        @default(0)
+  answers        Answer[]
+
+  @@index([quizId, order])
+}
+
+model Attempt {
+  id              String       @id @default(uuid())
+  quiz            Quiz         @relation(fields: [quizId], references: [id])
+  quizId          String
+  student         User         @relation(fields: [studentId], references: [id])
+  studentId       String
+  score           Float        @default(0)
+  totalPoints     Int          @default(0)
+  percentage      Float        @default(0)
+  timeTaken       Int          @default(0)
+  isLive          Boolean      @default(false)
+  expiresAt       DateTime?
+  tabSwitchCount  Int          @default(0)
+  fullscreenExits Int          @default(0)
+  proctorFlags    Json?
+  liveSession     LiveSession? @relation(fields: [liveSessionId], references: [id])
+  liveSessionId   String?
+  answers         Answer[]
+  startedAt       DateTime     @default(now())
+  completedAt     DateTime?
+
+  @@index([quizId, completedAt])
+  @@index([studentId, completedAt])
+  @@index([quizId, studentId])
+  @@index([liveSessionId])
+}
+
+model Answer {
+  id             String   @id @default(uuid())
+  attempt        Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attemptId      String
+  question       Question @relation(fields: [questionId], references: [id])
+  questionId     String
+  selectedOption Int?
+  textAnswer     String? @db.Text
+  imageUrl       String?
+  timeTaken      Int      @default(0)
+  // false when the student never answered (skipped / ran out of time) so
+  // results and analytics can distinguish "wrong" from "unattempted".
+  isAnswered     Boolean  @default(false)
+  isCorrect      Boolean
+  points         Float    @default(0)
+
+  @@index([attemptId])
+  @@index([questionId])
+}
+
+model QuizInvite {
+  id          String    @id @default(uuid())
+  quiz        Quiz      @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  quizId      String
+  email       String
+  token       String    @unique
+  expiresAt   DateTime?
+  sentAt      DateTime  @default(now())
+  openedAt    DateTime?
+  attemptedAt DateTime?
+
+  // One row per send, so re-inviting the same address keeps a history instead
+  // of overwriting the previous invite (and its link/timestamps).
+  @@index([quizId])
+  @@index([quizId, email])
+}
+
+model LiveSession {
+  id                String            @id @default(uuid())
+  quiz              Quiz              @relation(fields: [quizId], references: [id])
+  quizId            String
+  teacher           User              @relation(fields: [teacherId], references: [id])
+  teacherId         String
+  status            SessionStatus     @default(WAITING)
+  currentQuestion   Int               @default(0)
+  joinCode          String            @unique
+  showResults       Boolean           @default(false)
+  showLeaderboard   Boolean           @default(false)
+  requireAdmission  Boolean           @default(false)
+  // Server-driven per-question deadline for live sessions. Clients render a
+  // countdown from this timestamp so reconnects/resyncs stay accurate.
+  questionStartedAt DateTime?
+  questionEndsAt    DateTime?
+  liveAnswers       LiveAnswer[]
+  participants      LiveParticipant[]
+  attempts          Attempt[]
+  startedAt         DateTime?
+  createdAt         DateTime          @default(now())
+
+  @@index([quizId, status])
+  @@index([teacherId, status])
+}
+
+model LiveParticipant {
+  id        String      @id @default(uuid())
+  session   LiveSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String
+  studentId String
+  name      String      @db.VarChar(100)
+  online    Boolean     @default(true)
+  admitted  Boolean     @default(true)
+  joinedAt  DateTime    @default(now())
+  leftAt    DateTime?
+
+  @@unique([sessionId, studentId])
+  @@index([sessionId])
+}
+
+model LiveAnswer {
+  id             String      @id @default(uuid())
+  session        LiveSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId      String
+  studentId      String
+  questionId     String
+  // Multi-select answers keep the first selected index here for the
+  // relational column; the complete selection is stored in textAnswer as
+  // JSON. This matches the existing MySQL schema.
+  selectedOption Int?
+  textAnswer     String? @db.Text
+  isCorrect      Boolean     @default(false)
+  answeredAt     DateTime    @default(now())
+
+  @@unique([sessionId, studentId, questionId])
+  @@index([sessionId])
+  @@index([sessionId, studentId])
+}

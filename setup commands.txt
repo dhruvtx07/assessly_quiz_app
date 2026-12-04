@@ -1,0 +1,30 @@
+Node.js 18+ (20/22 recommended)
+MySQL running locally (current .env target) — or PostgreSQL (see DB note below)
+
+npm install
+create db 
+configure backend env
+// npm db:migrate -- don't use this
+npm run db:push
+npx prisma generate
+npm run db:seed
+npm run dev
+
+
+Production build & run
+# backend
+cd backend
+npm.cmd run build            # tsc → dist/
+npm.cmd start                # node dist/app.js
+
+# frontend
+cd ../frontend
+npm.cmd run build            # vite → dist/ (deploy to Vercel etc.)
+# set VITE_API_URL=https://<your-backend> in frontend env before building
+
+
+npm.cmd test	backend + frontend test suites
+npm.cmd run build	build both workspaces
+npm.cmd run db:studio	Prisma Studio (browse DB — grab verify/reset tokens in dev)
+npm.cmd run lint	lint both workspaces
+npx.cmd prisma generate (in backend/)	regenerate client after schema edits

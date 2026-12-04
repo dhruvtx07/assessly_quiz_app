@@ -1,0 +1,3 @@
+ALTER TABLE `Question`
+  MODIFY COLUMN `text` TEXT NOT NULL,
+  MODIFY COLUMN `correctAnswer` TEXT NULL;
