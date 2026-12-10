@@ -435,8 +435,8 @@ export default function QuizEditPage() {
           </div>
         </div>
       )}
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <Save className="h-4 w-4 text-primary" />
             <span className="text-xs font-display font-semibold uppercase tracking-wider text-primary">
@@ -446,7 +446,7 @@ export default function QuizEditPage() {
           <h1 className="font-display text-2xl font-bold truncate">{currentQuiz.title}</h1>
           <p className="text-muted-foreground mt-1">Press Enter in any field to save a question</p>
         </div>
-        <div className="flex gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <ShareButton
             kind="quiz"
             id={currentQuiz.id}
@@ -514,7 +514,7 @@ export default function QuizEditPage() {
                     key={type}
                     type="button"
                     onClick={() => setTimerType(type)}
-                    className={`rounded-lg border-2 p-3 text-center text-sm font-display font-medium transition-colors ${
+                    className={`rounded-lg border-2 p-2 sm:p-3 text-center text-xs sm:text-sm font-display font-medium transition-colors ${
                       timerType === type
                         ? "border-primary bg-primary/10 text-primary"
                         : "border-border hover:border-primary/40"
