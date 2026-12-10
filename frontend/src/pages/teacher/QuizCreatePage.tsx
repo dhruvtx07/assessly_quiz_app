@@ -415,8 +415,8 @@ export default function QuizCreatePage() {
 
   return (
     <div className="mx-auto max-w-xl space-y-5 animate-slide-up pb-28">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">2</span>
             <span className="text-xs font-display font-semibold uppercase tracking-wider text-primary">Step 2 of 2</span>
@@ -424,7 +424,7 @@ export default function QuizCreatePage() {
           <h1 className="font-display text-2xl font-bold">Add Questions</h1>
           <p className="text-muted-foreground mt-1">Press Enter in any field to save a question</p>
         </div>
-        <div className="flex gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <Button
             type="button"
             variant="ghost"

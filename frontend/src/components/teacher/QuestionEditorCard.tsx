@@ -321,7 +321,7 @@ export default function QuestionEditorCard({
     <fieldset disabled={disabled} className="min-w-0">
       <Card className={`relative overflow-hidden ${displayError && !question.saved ? "border-destructive/70 ring-1 ring-destructive/20" : !question.saved ? "border-amber-500/60 ring-1 ring-amber-500/15" : ""}`}>
       <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/30 to-transparent" />
-      <CardHeader className="flex flex-row items-center justify-between pb-3">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <CardTitle className="text-sm font-display font-semibold uppercase tracking-wider text-muted-foreground">
           Question {index + 1}
         </CardTitle>
@@ -517,6 +517,7 @@ export default function QuestionEditorCard({
                       className="h-4 w-4 accent-primary"
                     />
                     <Input
+                      className="min-w-0 flex-1"
                       value={option.text}
                       onChange={(e) => updateOption(optionIndex, { text: e.target.value })}
                       maxLength={2000}

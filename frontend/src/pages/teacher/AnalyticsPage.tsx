@@ -402,13 +402,13 @@ export default function AnalyticsPage() {
                       {students.map((entry) => (
                         <div
                           key={entry.student.id}
-                          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card/50 px-4 py-3"
+                          className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 rounded-lg border border-border bg-card/50 px-4 py-3"
                         >
                           <div className="min-w-0">
                             <p className="text-sm font-medium truncate">{entry.student.name}</p>
                             <p className="text-xs text-muted-foreground truncate">{entry.student.email}</p>
                           </div>
-                          <div className="flex items-center gap-3 shrink-0 text-right">
+                          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 shrink-0 sm:text-right">
                             <div>
                               <p className="text-xs text-muted-foreground">
                                 {entry.attempts} attempt{entry.attempts === 1 ? "" : "s"}
@@ -441,12 +441,12 @@ export default function AnalyticsPage() {
                     const tabs = a.tabSwitchCount ?? 0;
                     const fsExits = a.fullscreenExits ?? 0;
                     return (
-                    <div key={a.id} className="flex items-center justify-between rounded-lg border border-border bg-card/50 px-4 py-3">
-                      <div>
-                        <p className="text-sm font-medium">{a.student?.name}</p>
+                    <div key={a.id} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-border bg-card/50 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">{a.student?.name}</p>
                         <p className="text-xs text-muted-foreground">{a.completedAt && formatDate(a.completedAt)}</p>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3">
                         {(tabs > 0 || fsExits > 0) && (
                           <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
                             <Badge variant="destructive" className="gap-1 whitespace-nowrap">

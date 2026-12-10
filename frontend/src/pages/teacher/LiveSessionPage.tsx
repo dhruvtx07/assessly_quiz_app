@@ -173,17 +173,17 @@ export default function TeacherLivePage() {
 
   return (
     <div className="space-y-5 animate-slide-up">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <Radio className={cn("h-3.5 w-3.5", sessionFinished ? "text-muted-foreground" : "text-primary animate-pulse")} />
             <span className={cn("text-xs font-display font-semibold uppercase tracking-wider", sessionFinished ? "text-muted-foreground" : "text-primary")}>
               {sessionFinished ? "Session Ended" : "Live Session"}
             </span>
           </div>
-          <h1 className="font-display text-2xl font-bold">{session.quiz?.title}</h1>
+          <h1 className="font-display text-2xl font-bold break-words">{session.quiz?.title}</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {reconnecting && <Badge variant="outline">Reconnecting…</Badge>}
           {!sessionFinished && <Button variant="destructive" onClick={() => setEndSessionOpen(true)} size="sm">
             <StopCircle className="mr-2 h-4 w-4" /> End Session
@@ -193,16 +193,16 @@ export default function TeacherLivePage() {
 
       {/* Join code card */}
       <Card className={cn("border-primary/20 bg-primary/5", sessionFinished && "border-border bg-card")}>
-        <CardContent className="flex items-center justify-between p-5">
-          <div>
+        <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="min-w-0">
             <p className="text-xs font-display font-semibold uppercase tracking-wider text-muted-foreground mb-1">
               {sessionFinished ? "Session Code (Ended)" : "Join Code"}
             </p>
-            <p className="font-mono font-bold text-4xl tracking-[0.25em] text-foreground">
+            <p className="font-mono font-bold text-3xl sm:text-4xl tracking-[0.2em] sm:tracking-[0.25em] text-foreground break-all">
               {session.joinCode}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             {!sessionFinished && <Button variant="outline" size="sm" onClick={copyCode}>
               {copied ? (
                 <><Check className="mr-2 h-4 w-4 text-success" /> Copied!</>
@@ -228,12 +228,12 @@ export default function TeacherLivePage() {
       {session.requireAdmission && !sessionFinished && (
         <Card className="border-amber-500/40 bg-amber-500/5">
           <CardHeader className="pb-2">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <CardTitle className="text-sm font-display font-semibold uppercase tracking-wider text-amber-400">
                 Waiting Room ({waitingStudents.length} pending)
               </CardTitle>
               {waitingStudents.length > 0 && (
-                <div className="mr-3 flex w-52 items-center justify-end gap-2">
+                <div className="flex w-full sm:w-52 items-center justify-end gap-2">
                   <Button size="sm" className="h-8 min-w-0 flex-1 justify-center px-0" variant="default" onClick={() => waitingStudents.forEach((student) => admitParticipant(student.studentId))}>
                     Admit all
                   </Button>
