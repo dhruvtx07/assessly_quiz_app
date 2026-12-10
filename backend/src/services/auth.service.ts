@@ -7,7 +7,7 @@ import { AppError } from "../middleware/errorHandler.js";
 import env from "../config/env.js";
 import { Role, AuthProvider, UserStatus, EmailTokenType } from "@prisma/client";
 import { sendVerificationEmail, sendResetEmail } from "./mail.service.js";
-import { withThrottle } from "./throttle.service.js";
+import { withThrottle, withThrottleMeta } from "./throttle.service.js";
 import { assignDefaultFreePlan, ensureActiveSubscription } from "./subscription.service.js";
 import logger from "../utils/logger.js";
 
@@ -253,7 +253,7 @@ export async function verifyEmail(token: string, res: Response, meta: SessionMet
 export async function resendVerification(email: string) {
   // Throttle reserves for every submitted address (even ones with no account),
   // so a 429 can never be used to tell registered and unregistered emails apart.
-  await withThrottle({ feature: "resend_verification", subject: email }, async () => {
+  const { throttle } = await withThrottleMeta({ feature: "resend_verification", subject: email }, async () => {
     const user = await prisma.user.findUnique({ where: { email } });
     if (user && !user.emailVerified) {
       const token = await issueEmailToken(user.id, EmailTokenType.VERIFY);
@@ -265,11 +265,11 @@ export async function resendVerification(email: string) {
     }
     return true;
   });
-  return true;
+  return throttle;
 }
 
 export async function requestPasswordReset(email: string) {
-  await withThrottle({ feature: "password_reset", subject: email }, async () => {
+  const { throttle } = await withThrottleMeta({ feature: "password_reset", subject: email }, async () => {
     const user = await prisma.user.findUnique({ where: { email } });
     if (user && user.status === UserStatus.ACTIVE) {
       const token = await issueEmailToken(user.id, EmailTokenType.RESET);
@@ -281,7 +281,7 @@ export async function requestPasswordReset(email: string) {
     }
     return true;
   });
-  return true;
+  return throttle;
 }
 
 export async function resetPassword({ token, password }: { token: string; password: string }) {

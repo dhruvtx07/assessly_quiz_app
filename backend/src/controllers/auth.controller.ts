@@ -55,8 +55,8 @@ export async function verifyEmail(req: Request, res: Response, next: NextFunctio
 
 export async function resendVerification(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await authService.resendVerification(req.body.email);
-    return ok(req, res, { message: "If that email needs verification, a new link has been sent." });
+    const throttle = await authService.resendVerification(req.body.email);
+    return ok(req, res, { data: throttle, message: "If that email needs verification, a new link has been sent." });
   } catch (err) {
     next(err);
   }
@@ -64,8 +64,8 @@ export async function resendVerification(req: Request, res: Response, next: Next
 
 export async function forgotPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await authService.requestPasswordReset(req.body.email);
-    return ok(req, res, { message: "If an account exists for that email, a reset link has been sent." });
+    const throttle = await authService.requestPasswordReset(req.body.email);
+    return ok(req, res, { data: throttle, message: "If an account exists for that email, a reset link has been sent." });
   } catch (err) {
     next(err);
   }
