@@ -5,26 +5,42 @@ import PublicNavbar from "../../components/layout/PublicNavbar";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { extractRetryAfterSeconds, formatCooldown, useCooldown, type ThrottleResponse } from "../../hooks/useCooldown";
+import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  const [resentNotice, setResentNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const { secondsLeft, start: startCooldown } = useCooldown(0);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const sendResetEmail = async (isResend = false) => {
     setError("");
+    setResentNotice("");
     setLoading(true);
     try {
-      await api.post("/auth/forgot-password", { email });
+      const res = await api.post<ThrottleResponse>("/auth/forgot-password", { email });
       setSent(true);
+      if (isResend) {
+        setResentNotice("A new reset link has been sent if an account exists for that email.");
+      }
+      if (typeof res?.retryAfterSeconds === "number" && res.retryAfterSeconds > 0) {
+        startCooldown(res.retryAfterSeconds);
+      }
     } catch (err) {
+      const wait = extractRetryAfterSeconds(err);
+      if (wait) startCooldown(wait);
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendResetEmail(false);
   };
 
   return (
@@ -42,11 +58,45 @@ export default function ForgotPasswordPage() {
             <div className="flex flex-col items-center gap-3 text-center">
               <CheckCircle2 className="h-8 w-8 text-success" />
               <p className="text-sm text-muted-foreground">
-                If an account exists for that email, a reset link has been sent. Check your inbox.
+                If an account exists for <span className="font-medium text-foreground">{email}</span>, a reset link has been sent. Check your inbox.
               </p>
-              <Button variant="outline" className="w-full mt-2" asChild>
+              {resentNotice && (
+                <p className="text-xs text-success">{resentNotice}</p>
+              )}
+              {error && (
+                <div className="flex w-full items-start gap-2 rounded-lg bg-destructive/10 border border-destructive/20 p-2.5 text-left text-xs text-destructive">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full mt-1 gap-2"
+                disabled={loading || secondsLeft > 0}
+                onClick={() => void sendResetEmail(true)}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                {loading
+                  ? "Resending…"
+                  : secondsLeft > 0
+                    ? `Resend reset email (${formatCooldown(secondsLeft)})`
+                    : "Resend reset email"}
+              </Button>
+              <Button variant="outline" className="w-full" asChild>
                 <Link to="/login">Back to login</Link>
               </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSent(false);
+                  setError("");
+                  setResentNotice("");
+                }}
+                className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+              >
+                Use a different email
+              </button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -68,8 +118,12 @@ export default function ForgotPasswordPage() {
                   autoComplete="email"
                 />
               </div>
-              <Button type="submit" className="w-full mt-2" disabled={loading}>
-                {loading ? "Sending…" : "Send reset link"}
+              <Button type="submit" className="w-full mt-2" disabled={loading || secondsLeft > 0}>
+                {loading
+                  ? "Sending…"
+                  : secondsLeft > 0
+                    ? `Try again in ${formatCooldown(secondsLeft)}`
+                    : "Send reset link"}
               </Button>
             </form>
           )}

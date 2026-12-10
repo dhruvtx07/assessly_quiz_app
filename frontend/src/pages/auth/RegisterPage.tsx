@@ -1,11 +1,13 @@
 import React, { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { api } from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
 import AuthSplitShell from "../../components/auth/AuthSplitShell";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { AlertCircle, GraduationCap, BookOpen, MailCheck } from "lucide-react";
+import { extractRetryAfterSeconds, formatCooldown, useCooldown, type ThrottleResponse } from "../../hooks/useCooldown";
+import { AlertCircle, GraduationCap, BookOpen, MailCheck, RefreshCw } from "lucide-react";
 import { cn } from "../../lib/utils";
 import type { Role } from "../../types";
 
@@ -17,6 +19,10 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [registered, setRegistered] = useState(false);
+  const [resendLoading, setResendLoading] = useState(false);
+  const [resendNotice, setResendNotice] = useState("");
+  const [resendError, setResendError] = useState("");
+  const { secondsLeft, start: startCooldown } = useCooldown(0);
   const register = useAuthStore((s) => s.register);
   const [searchParams] = useSearchParams();
 
@@ -41,10 +47,30 @@ export default function RegisterPage() {
     try {
       await register(email, password, name, role);
       setRegistered(true);
+      startCooldown(60);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setResendError("");
+    setResendNotice("");
+    setResendLoading(true);
+    try {
+      const res = await api.post<ThrottleResponse>("/auth/resend-verification", { email });
+      setResendNotice("Verification email sent. Check your inbox.");
+      if (typeof res?.retryAfterSeconds === "number" && res.retryAfterSeconds > 0) {
+        startCooldown(res.retryAfterSeconds);
+      }
+    } catch (err) {
+      const wait = extractRetryAfterSeconds(err);
+      if (wait) startCooldown(wait);
+      setResendError((err as Error).message);
+    } finally {
+      setResendLoading(false);
     }
   };
 
@@ -62,7 +88,23 @@ export default function RegisterPage() {
           <p className="text-sm text-muted-foreground">
             Click the verification link in your email, then return here to sign in.
           </p>
-          <Link to={loginLink} className="block pt-2">
+          {resendNotice && <p className="text-xs text-success">{resendNotice}</p>}
+          {resendError && <p className="text-xs text-destructive">{resendError}</p>}
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full gap-2"
+            disabled={resendLoading || secondsLeft > 0}
+            onClick={() => void handleResendVerification()}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${resendLoading ? "animate-spin" : ""}`} />
+            {resendLoading
+              ? "Resending…"
+              : secondsLeft > 0
+                ? `Resend verification email (${formatCooldown(secondsLeft)})`
+                : "Resend verification email"}
+          </Button>
+          <Link to={loginLink} className="block pt-1">
             <Button className="w-full">Go to sign in</Button>
           </Link>
         </div>
