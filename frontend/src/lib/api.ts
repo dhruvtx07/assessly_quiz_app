@@ -43,10 +43,9 @@ const REFRESH_EXCLUDED = [
   "/auth/register",
   "/auth/refresh",
   "/auth/logout",
-  // Session bootstrap owns this 401 and clears auth state itself. It must not
-  // trigger a second logout request or a generic unauthorized toast.
-  "/auth/me",
 ];
+
+const isSessionBootstrap = (path: string): boolean => path.startsWith("/auth/me");
 
 /** Try to rotate the session via the httpOnly refresh cookie. */
 async function performRefresh(): Promise<RefreshResult> {
@@ -133,7 +132,9 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
         res.status === 401 &&
         !REFRESH_EXCLUDED.some((excluded) => path.startsWith(excluded))
       ) {
-        unauthorizedHandler?.();
+        // Session bootstrap handles its own 401 and redirects quietly. Other
+        // protected requests notify the app so it can clear stale UI state.
+        if (!isSessionBootstrap(path)) unauthorizedHandler?.();
       }
 
       throw error;
@@ -189,7 +190,7 @@ export const api = {
         body?.meta?.requestId,
       );
       if (res.status === 401 && !REFRESH_EXCLUDED.some((excluded) => path.startsWith(excluded))) {
-        unauthorizedHandler?.();
+        if (!isSessionBootstrap(path)) unauthorizedHandler?.();
       }
       throw error;
     }

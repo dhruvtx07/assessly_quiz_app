@@ -36,6 +36,16 @@ import shareRoutes from "./routes/share.routes.js";
 
 const app = express();
 
+// The API is sometimes opened directly (for example, /api/health during a
+// deployment check). Serve the same recognizable icon at the origin so the
+// browser never falls back to a cached/proxy favicon from another service.
+const brandFavicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><rect width="64" height="64" rx="14" fill="#111214"/><path d="M18 46L30 16H34L46 46H40.5L37.6 38.2H26.4L23.5 46H18ZM28 33.8H36L32 22.8L28 33.8Z" fill="#FFFFFF"/><circle cx="48" cy="18" r="5" fill="#D96B27" stroke="#111214" stroke-width="2"/></svg>`;
+
+app.get("/favicon.ico", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.type("image/svg+xml").send(brandFavicon);
+});
+
 // CORS allow-list: CORS_ORIGIN may hold a comma-separated list. In development
 // any loopback origin is accepted on any port (Vite bumps 5173 → 5174 when the
 // port is busy, and 127.0.0.1 vs localhost are different origins). Production
