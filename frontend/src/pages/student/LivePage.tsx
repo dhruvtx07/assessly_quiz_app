@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useSocketStore } from "../../stores/socketStore";
+import { useSocketStore, getResumeHint, clearResumeHint } from "../../stores/socketStore";
 import { useAuthStore } from "../../stores/authStore";
 import { api } from "../../lib/api";
 import { Button } from "../../components/ui/button";
@@ -46,9 +46,11 @@ export default function StudentLivePage() {
     connect,
     joinSession,
     resumeSession,
+    tryResume,
     submitLiveAnswer,
     leaveLiveSession,
     leaveSession,
+    disconnect,
     session,
     currentQuestion,
     questionIndex,
@@ -66,13 +68,34 @@ export default function StudentLivePage() {
     teacherEnded,
   } = useSocketStore();
 
-  // A student must explicitly enter a join code each time this page opens.
-  // Clear any stale Zustand session/resume hint left by a previous visit.
+  const resumeAttemptedRef = useRef(false);
+  const connected = useSocketStore((s) => s.connected);
+
+  // Connect on mount; on unmount close transport without clearing localStorage
+  // so a browser refresh preserves the student's liveSessionHint.
   useEffect(() => {
-    reset();
+    const hint = getResumeHint();
+    if (hint?.role !== "STUDENT") {
+      reset();
+    }
     connect();
-    return () => reset();
-  }, [connect, reset]);
+    return () => disconnect();
+  }, [connect, reset, disconnect]);
+
+  // Wait until both the socket is connected and auth user is hydrated before resuming.
+  useEffect(() => {
+    if (!connected || !user?.id || resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
+    const hint = getResumeHint();
+    if (hint?.role === "STUDENT") {
+      void tryResume().then((res) => {
+        if (!res.success || useSocketStore.getState().sessionFinished) {
+          clearResumeHint();
+          reset();
+        }
+      });
+    }
+  }, [connected, user?.id, tryResume, reset]);
 
   const handleJoin = async () => {
     if (joining) return;
@@ -389,9 +412,11 @@ export default function StudentLivePage() {
             {teacherEnded ? <AlertCircle className="h-7 w-7" /> : <div className="h-10 w-10 rounded-full border-4 border-primary border-t-transparent animate-spin" />}
           </div>
           <div className="text-center">
-            <p className="font-display text-xl font-bold">{teacherEnded ? "Teacher ended the session" : "Quiz Complete!"}</p>
+            <p className="font-display text-xl font-bold">{teacherEnded ? "Session ended by teacher" : "Quiz Complete!"}</p>
             <p className="text-muted-foreground text-sm mt-1">
-              {teacherEnded ? "Your progress has been recorded. Returning to the join screen soon." : "Waiting for teacher action…"}
+              {teacherEnded
+                ? "The teacher ended this live session. Your progress has been saved."
+                : "Waiting for teacher action…"}
             </p>
           </div>
           <Badge variant="secondary" className="text-base px-4 py-2">

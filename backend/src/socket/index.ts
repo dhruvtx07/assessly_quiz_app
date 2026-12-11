@@ -366,24 +366,24 @@ export function setupSocket(io: Server): void {
         socket.join(`session:${targetSessionId}`);
         socket.sessionId = targetSessionId;
 
+        const session = await prisma.liveSession.findUnique({
+          where: { id: targetSessionId },
+          include: { quiz: { include: { questions: { orderBy: { order: "asc" } } } } },
+        });
+        if (!session) return callback({ success: false, error: "Session not found" });
+
         const startedAt = new Date();
-        const session = await prisma.liveSession.update({
+        const question = session.quiz.questions[0];
+        const endsAt = computeQuestionEnd(session.quiz, startedAt);
+        await prisma.liveSession.update({
           where: { id: targetSessionId },
           data: {
             status: "IN_PROGRESS",
             currentQuestion: 0,
             startedAt,
             questionStartedAt: startedAt,
-            questionEndsAt: null,
+            questionEndsAt: endsAt,
           },
-          include: { quiz: { include: { questions: { orderBy: { order: "asc" } } } } },
-        });
-
-        const question = session.quiz.questions[0];
-        const endsAt = computeQuestionEnd(session.quiz, startedAt);
-        await prisma.liveSession.update({
-          where: { id: session.id },
-          data: { questionEndsAt: endsAt },
         });
 
         if (question) {
@@ -545,16 +545,26 @@ export function setupSocket(io: Server): void {
     );
 
     // ── Teacher ends session (explicit terminate) ──────────────────────
-    socket.on("end-session", async (callback: (res: object) => void) => {
+    socket.on("end-session", async (arg1: { sessionId?: string } | ((res: object) => void), arg2?: (res: object) => void) => {
+      const callback = typeof arg1 === "function" ? arg1 : arg2!;
+      const payload = typeof arg1 === "object" && arg1 !== null ? arg1 : {};
       try {
-        if (socket.sessionId) {
-          cancelGraceTimer(socket.sessionId);
-          cancelLiveTimer(socket.sessionId);
+        const targetSessionId = socket.sessionId ?? payload.sessionId;
+        if (targetSessionId) {
+          const existing = await prisma.liveSession.findUnique({
+            where: { id: targetSessionId },
+            select: { id: true, teacherId: true },
+          });
+          if (!existing || existing.teacherId !== socket.user.id) {
+            return callback({ success: false, error: "Unauthorized" });
+          }
+          cancelGraceTimer(targetSessionId);
+          cancelLiveTimer(targetSessionId);
           await prisma.liveSession.update({
-            where: { id: socket.sessionId },
+            where: { id: targetSessionId },
             data: { status: "FINISHED", questionEndsAt: null },
           });
-          io.to(`session:${socket.sessionId}`).emit("session-terminated", { reason: "teacher-ended" });
+          io.to(`session:${targetSessionId}`).emit("session-terminated", { reason: "teacher-ended" });
         }
         callback({ success: true });
       } catch (err) {

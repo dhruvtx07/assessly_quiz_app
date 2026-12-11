@@ -164,10 +164,13 @@ function connectAfterAuth(socket: ReturnType<typeof getSocket>, timeoutMs: numbe
 // ── Snapshot hydration (pure, no side effects) ─────────────────────────────
 function hydrateFromSnapshot(
   snapshot: SessionSnapshot,
-  set: (partial: Partial<SocketState>) => void
+  set: (partial: Partial<SocketState>) => void,
+  prevTeacherEnded = false
 ): void {
   const me = useAuthStore.getState().user?.id;
   const myParticipant = me ? snapshot.participants.find((p) => p.studentId === me) : undefined;
+  const terminatedWithoutResults =
+    snapshot.sessionFinished && snapshot.sessionResults.length === 0;
   set({
     session: snapshot.session,
     currentQuestion: snapshot.currentQuestion,
@@ -183,6 +186,7 @@ function hydrateFromSnapshot(
       showResults: snapshot.session.showResults,
       showLeaderboard: snapshot.session.showLeaderboard,
     },
+    teacherEnded: prevTeacherEnded || terminatedWithoutResults,
     ...(myParticipant ? { admitted: myParticipant.admitted ?? true } : {}),
     resuming: false,
   });
@@ -429,12 +433,18 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   admitParticipant: (studentId: string) => {
     const sessionId = get().session?.id;
     if (!sessionId) return;
+    set((state) => ({
+      students: state.students.map((s) => (s.studentId === studentId ? { ...s, admitted: true } : s)),
+    }));
     getSocket().emit("admit-participant", { sessionId, studentId });
   },
 
   removeParticipant: (studentId: string) => {
     const sessionId = get().session?.id;
     if (!sessionId) return;
+    set((state) => ({
+      students: state.students.filter((s) => s.studentId !== studentId),
+    }));
     getSocket().emit("remove-participant", { sessionId, studentId });
   },
 
@@ -447,7 +457,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
         { sessionId },
         (res: { success: boolean; snapshot?: SessionSnapshot; error?: string }) => {
           if (res.success && res.snapshot) {
-            hydrateFromSnapshot(res.snapshot, set);
+            hydrateFromSnapshot(res.snapshot, set, get().teacherEnded);
           } else {
             // Clear stale hint so next page load doesn't keep retrying
             clearResumeHint();
@@ -520,7 +530,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   endSession: () => {
     return new Promise((resolve) => {
       const socket = getSocket();
-      socket.emit("end-session", (res: { success: boolean; error?: string }) => {
+      socket.emit("end-session", { sessionId: get().session?.id }, (res: { success: boolean; error?: string }) => {
         if (res.success) clearResumeHint();
         resolve(res);
       });
