@@ -86,7 +86,7 @@ interface SocketState {
   joinSession: (joinCode: string) => Promise<{ success: boolean; error?: string }>;
   admitParticipant: (studentId: string) => void;
   removeParticipant: (studentId: string) => void;
-  resumeSession: (sessionId: string) => Promise<{ success: boolean; error?: string }>;
+  resumeSession: (sessionId: string, options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>;
   tryResume: () => Promise<{ success: boolean; error?: string }>;
   startSession: () => Promise<{ success: boolean; error?: string }>;
   nextQuestion: () => Promise<{ success: boolean; finished?: boolean; results?: LiveResult[]; error?: string }>;
@@ -116,10 +116,25 @@ const INITIAL_STATE = {
   teacherEnded: false,
 };
 
+let authRefreshPromise: Promise<void> | null = null;
+let cleanupLifecycleListeners: (() => void) | null = null;
+
+function refreshSocketAuth(): Promise<void> {
+  if (!authRefreshPromise) {
+    authRefreshPromise = api
+      .get("/auth/me")
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        authRefreshPromise = null;
+      });
+  }
+  return authRefreshPromise;
+}
+
 function ensureSocketConnected(timeoutMs = 15000): Promise<boolean> {
   const socket = getSocket();
-  const authReady = api.get("/auth/me").catch(() => undefined);
-  return authReady.then(() => connectAfterAuth(socket, timeoutMs));
+  return refreshSocketAuth().then(() => connectAfterAuth(socket, timeoutMs));
 }
 
 function connectAfterAuth(socket: ReturnType<typeof getSocket>, timeoutMs: number): Promise<boolean> {
@@ -151,6 +166,8 @@ function hydrateFromSnapshot(
   snapshot: SessionSnapshot,
   set: (partial: Partial<SocketState>) => void
 ): void {
+  const me = useAuthStore.getState().user?.id;
+  const myParticipant = me ? snapshot.participants.find((p) => p.studentId === me) : undefined;
   set({
     session: snapshot.session,
     currentQuestion: snapshot.currentQuestion,
@@ -166,6 +183,7 @@ function hydrateFromSnapshot(
       showResults: snapshot.session.showResults,
       showLeaderboard: snapshot.session.showLeaderboard,
     },
+    ...(myParticipant ? { admitted: myParticipant.admitted ?? true } : {}),
     resuming: false,
   });
 }
@@ -201,20 +219,44 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     socket.off("participant-removed");
 
     socket.on("connect", () => {
-      const wasReconnecting = get().reconnecting;
       set({ connected: true, reconnecting: false });
 
-      // Auto-resume on transient reconnect (socket auto-reconnected while page was still open)
-      if (wasReconnecting) {
-        const { session } = get();
-        if (session?.id) {
-          void get().resumeSession(session.id);
-        }
+      // Always re-join/sync the active session on any fresh socket connection
+      // so the socket joins the session room and receives broadcasts.
+      const { session, sessionFinished } = get();
+      if (session?.id && !sessionFinished) {
+        void get().resumeSession(session.id, { silent: true });
       }
     });
 
     socket.on("disconnect", () => set({ connected: false, reconnecting: true }));
-    socket.on("connect_error", () => set({ connected: false, reconnecting: true }));
+    socket.on("connect_error", () => {
+      set({ connected: false, reconnecting: true });
+      // Refresh the httpOnly access_token cookie in case a 15m token expired
+      // before Socket.IO retries the handshake.
+      void refreshSocketAuth();
+    });
+
+    cleanupLifecycleListeners?.();
+    const handleWakeUp = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const { session, sessionFinished, reconnecting } = get();
+      if (!session?.id || sessionFinished) return;
+      if (!socket.connected) {
+        set({ reconnecting: true });
+        void refreshSocketAuth().then(() => {
+          if (!socket.connected) socket.connect();
+        });
+      } else if (reconnecting) {
+        void get().resumeSession(session.id, { silent: true });
+      }
+    };
+    window.addEventListener("online", handleWakeUp);
+    document.addEventListener("visibilitychange", handleWakeUp);
+    cleanupLifecycleListeners = () => {
+      window.removeEventListener("online", handleWakeUp);
+      document.removeEventListener("visibilitychange", handleWakeUp);
+    };
 
     // Student joined or presence changed (online/offline)
     socket.on("participant-update", ({ studentId, name, online, admitted }: LiveParticipant) => {
@@ -263,6 +305,13 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     // Teacher came back online or went away
     socket.on("teacher-status", ({ online }: { online: boolean }) => {
       set({ teacherOnline: online });
+      if (online) {
+        const { session, currentQuestion, sessionFinished } = get();
+        const isStudent = useAuthStore.getState().user?.role !== "TEACHER";
+        if (isStudent && session?.id && !currentQuestion && !sessionFinished) {
+          void get().resumeSession(session.id, { silent: true });
+        }
+      }
     });
 
     socket.on("question", ({ index, total, question, endsAt }: { index: number; total: number; question: Question; endsAt?: string | null }) => {
@@ -389,8 +438,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     getSocket().emit("remove-participant", { sessionId, studentId });
   },
 
-  resumeSession: (sessionId: string) => {
-    set({ resuming: true });
+  resumeSession: (sessionId: string, options?: { silent?: boolean }) => {
+    if (!options?.silent) set({ resuming: true });
     return new Promise((resolve) => {
       const socket = getSocket();
       socket.emit(
@@ -402,7 +451,20 @@ export const useSocketStore = create<SocketState>((set, get) => ({
           } else {
             // Clear stale hint so next page load doesn't keep retrying
             clearResumeHint();
-            set({ resuming: false });
+            if (res.error === "You are no longer part of this session.") {
+              set({
+                session: null,
+                currentQuestion: null,
+                students: [],
+                answers: [],
+                questionIndex: 0,
+                totalQuestions: 0,
+                ...INITIAL_STATE,
+                removedByTeacher: true,
+              });
+            } else {
+              set({ resuming: false });
+            }
           }
           resolve({ success: res.success, error: res.error });
         }
@@ -419,7 +481,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   startSession: () => {
     return new Promise((resolve) => {
       const socket = getSocket();
-      socket.emit("start-session", resolve);
+      socket.emit("start-session", { sessionId: get().session?.id }, resolve);
     });
   },
 
@@ -477,6 +539,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
   // Signal leave intent then close transport - does NOT reset session state
   leaveSession: () => {
+    cleanupLifecycleListeners?.();
+    cleanupLifecycleListeners = null;
     const { session, connected } = get();
     if (session && connected) {
       try {
@@ -491,11 +555,15 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
   // Close transport only (no state reset, no signal - used internally)
   disconnect: () => {
+    cleanupLifecycleListeners?.();
+    cleanupLifecycleListeners = null;
     disconnectSocket();
     set({ connected: false, reconnecting: false });
   },
 
   reset: () => {
+    cleanupLifecycleListeners?.();
+    cleanupLifecycleListeners = null;
     clearResumeHint();
     disconnectSocket();
     set({

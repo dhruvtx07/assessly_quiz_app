@@ -93,7 +93,7 @@ export default function TeacherLivePage() {
     ? teacherQuestions[questionIndex] ?? currentQuestion
     : currentQuestion;
   const admittedOnlineStudents = students.filter((student) => student.online && student.admitted !== false);
-  const waitingStudents = students.filter((student) => student.admitted === false);
+  const waitingStudents = students.filter((student) => student.admitted === false && student.online);
 
   // Show a spinner while attempting resume or starting a new session
   if (resuming || creating) {
@@ -245,12 +245,10 @@ export default function TeacherLivePage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-2">
-            {students
-              .filter((s) => s.admitted === false)
-              .map((s) => (
-                <div key={s.studentId} className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2">
+            {waitingStudents.map((s) => (
+                <div key={s.studentId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
                   <span className="text-sm font-medium">{s.name}</span>
-                  <div className="flex w-52 items-center justify-end gap-2">
+                  <div className="flex w-full sm:w-52 items-center justify-end gap-2">
                     <Button size="sm" className="h-8 min-w-0 flex-1 justify-center px-0" variant="default" onClick={() => admitParticipant(s.studentId)}>
                       Admit
                     </Button>
@@ -260,7 +258,7 @@ export default function TeacherLivePage() {
                   </div>
                 </div>
               ))}
-            {students.every((s) => s.admitted !== false) && (
+            {waitingStudents.length === 0 && (
               <p className="rounded-lg border border-dashed border-amber-500/30 px-3 py-3 text-center text-sm text-muted-foreground">
                 No students are waiting for admission.
               </p>

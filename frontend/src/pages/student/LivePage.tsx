@@ -45,8 +45,10 @@ export default function StudentLivePage() {
   const {
     connect,
     joinSession,
+    resumeSession,
     submitLiveAnswer,
     leaveLiveSession,
+    leaveSession,
     session,
     currentQuestion,
     questionIndex,
@@ -126,6 +128,16 @@ export default function StudentLivePage() {
     const timeout = window.setTimeout(() => reset(), 15000);
     return () => window.clearTimeout(timeout);
   }, [sessionFinished, activePanel, reset]);
+
+  // While waiting for the teacher to start (or admit), periodically sync the
+  // session snapshot so a missed socket broadcast never leaves the student stuck.
+  useEffect(() => {
+    if (!session?.id || currentQuestion || sessionFinished) return;
+    const intervalId = window.setInterval(() => {
+      void resumeSession(session.id, { silent: true });
+    }, 5000);
+    return () => window.clearInterval(intervalId);
+  }, [session?.id, currentQuestion, sessionFinished, resumeSession]);
 
   useEffect(() => {
     if (!session || sessionFinished) return;
@@ -220,7 +232,7 @@ export default function StudentLivePage() {
             {removedByTeacher && (
               <div className="flex items-start gap-2.5 rounded-lg bg-destructive/10 border border-destructive/20 p-3 text-sm text-destructive">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                You were removed from the session by the teacher.
+                Your request to join was declined or you were removed from the session by the teacher.
               </div>
             )}
             {error && (
@@ -448,6 +460,19 @@ export default function StudentLivePage() {
         <Badge variant="secondary" className="text-base px-4 py-2">
           {session.quiz?.title}
         </Badge>
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-1.5"
+          onClick={() => {
+            bypassNavigationRef.current = true;
+            leaveSession();
+            reset();
+            window.setTimeout(() => { bypassNavigationRef.current = false; }, 0);
+          }}
+        >
+          <LogOut className="h-3.5 w-3.5" /> Leave Session
+        </Button>
       </div>
     );
   }

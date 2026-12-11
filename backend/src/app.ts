@@ -88,6 +88,8 @@ if (env.TRUST_PROXY) {
 // Socket.io
 const io = new Server(server, {
   cors: { origin: corsOrigin, methods: ["GET", "POST"], credentials: true },
+  pingInterval: 25_000,
+  pingTimeout: 60_000,
 });
 setupSocket(io);
 

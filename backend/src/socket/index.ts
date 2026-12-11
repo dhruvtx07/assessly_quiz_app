@@ -60,7 +60,7 @@ interface SessionSnapshot {
 
 // In-memory grace timers: sessionId -> timer handle
 const teacherGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const TEACHER_GRACE_MS = 30_000;
+const TEACHER_GRACE_MS = 3 * 60_000;
 
 // In-memory live question timers: sessionId -> timeout handle. The authoritative
 // deadline is persisted on LiveSession.questionEndsAt so restarts can rebuild it.
@@ -237,6 +237,12 @@ export function setupSocket(io: Server): void {
         if (!session || session.teacherId !== socket.user.id) {
           return callback?.({ success: false, error: "Unauthorized" });
         }
+        const existing = await prisma.liveParticipant.findUnique({
+          where: { sessionId_studentId: { sessionId, studentId } },
+        });
+        if (!existing || !existing.online) {
+          return callback?.({ success: false, error: "Student is offline" });
+        }
         const updated = await prisma.liveParticipant.update({
           where: { sessionId_studentId: { sessionId, studentId } },
           data: { admitted: true },
@@ -264,6 +270,15 @@ export function setupSocket(io: Server): void {
           where: { sessionId, studentId },
         });
         io.to(`session:${sessionId}`).emit("participant-removed", { studentId });
+        // Also notify any socket belonging to this student even if it was mid-reconnect
+        for (const [, raw] of io.sockets.sockets) {
+          const client = raw as AuthenticatedSocket;
+          if (client.user?.id === studentId && client.sessionId === sessionId) {
+            client.emit("participant-removed", { studentId });
+            client.leave(`session:${sessionId}`);
+            client.sessionId = undefined;
+          }
+        }
         callback?.({ success: true });
       } catch (err) {
         callback?.({ success: false, error: (err as Error).message });
@@ -295,31 +310,24 @@ export function setupSocket(io: Server): void {
           socket.join(`session:${session.id}`);
           socket.sessionId = session.id;
         } else {
-          // Student resume — always update presence so teacher roster stays accurate
-          const user = await prisma.user.findUnique({
-            where: { id: socket.user.id },
-            select: { id: true, name: true },
+          // Student resume — do not re-create a declined/removed participant
+          const existingParticipant = await prisma.liveParticipant.findUnique({
+            where: { sessionId_studentId: { sessionId: session.id, studentId: socket.user.id } },
           });
-          if (!user) return callback({ success: false, error: "User not found" });
-
-          try {
-            await prisma.liveParticipant.upsert({
-              where: { sessionId_studentId: { sessionId: session.id, studentId: socket.user.id } },
-              update: { online: true, leftAt: null },
-              create: { sessionId: session.id, studentId: socket.user.id, name: user.name, online: true },
-            });
-          } catch (err) {
-            if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== "P2002") throw err;
-            await prisma.liveParticipant.update({
-              where: { sessionId_studentId: { sessionId: session.id, studentId: socket.user.id } },
-              data: { online: true, leftAt: null },
-            });
+          if (!existingParticipant) {
+            return callback({ success: false, error: "You are no longer part of this session." });
           }
 
+          await prisma.liveParticipant.update({
+            where: { sessionId_studentId: { sessionId: session.id, studentId: socket.user.id } },
+            data: { online: true, leftAt: null },
+          });
+
           socket.to(`session:${session.id}`).emit("participant-update", {
-            studentId: user.id,
-            name: user.name,
+            studentId: socket.user.id,
+            name: existingParticipant.name,
             online: true,
+            admitted: existingParticipant.admitted,
           });
 
           socket.join(`session:${session.id}`);
@@ -342,11 +350,25 @@ export function setupSocket(io: Server): void {
     });
 
     // ── Teacher starts the session ─────────────────────────────────────
-    socket.on("start-session", async (callback: (res: object) => void) => {
+    socket.on("start-session", async (arg1: { sessionId?: string } | ((res: object) => void), arg2?: (res: object) => void) => {
+      const callback = typeof arg1 === "function" ? arg1 : arg2!;
+      const payload = typeof arg1 === "object" && arg1 !== null ? arg1 : {};
       try {
+        const targetSessionId = socket.sessionId ?? payload.sessionId;
+        if (!targetSessionId) return callback({ success: false, error: "No active session" });
+        const existing = await prisma.liveSession.findUnique({
+          where: { id: targetSessionId },
+          select: { id: true, teacherId: true },
+        });
+        if (!existing || existing.teacherId !== socket.user.id) {
+          return callback({ success: false, error: "Unauthorized" });
+        }
+        socket.join(`session:${targetSessionId}`);
+        socket.sessionId = targetSessionId;
+
         const startedAt = new Date();
         const session = await prisma.liveSession.update({
-          where: { id: socket.sessionId },
+          where: { id: targetSessionId },
           data: {
             status: "IN_PROGRESS",
             currentQuestion: 0,
